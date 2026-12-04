@@ -1,0 +1,55 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "ui": "tui",
+  "globalEnv": [
+    "DATABASE_URL",
+    "REDIS_URL",
+    "MINIO_ENDPOINT",
+    "MINIO_REGION",
+    "MINIO_ACCESS_KEY",
+    "MINIO_SECRET_KEY",
+    "MINIO_BUCKET",
+    "OLLAMA_BASE_URL",
+    "OLLAMA_MODEL",
+    "OLLAMA_TIMEOUT_MS",
+    "API_HOST",
+    "API_PORT",
+    "CORS_ORIGIN",
+    "MAX_UPLOAD_BYTES",
+    "PARSER_POLL_INTERVAL_MS",
+    "PARSER_LEASE_TTL_MS",
+    "MAX_LLM_WORKERS",
+    "WORKER_IDLE_TIMEOUT_MS",
+    "EXTRACTION_LEASE_TTL_MS",
+    "EXTRACTION_HEARTBEAT_MS",
+    "RECONCILER_INTERVAL_MS",
+    "MAX_AUTO_ATTEMPTS",
+    "VITE_API_URL",
+    "LOG_LEVEL",
+    "NODE_ENV"
+  ],
+  "tasks": {
+    "db:generate": {
+      "inputs": ["prisma/schema.prisma", "prisma.config.ts"],
+      "outputs": ["src/generated/**"]
+    },
+    "build": {
+      "dependsOn": ["^build", "db:generate"],
+      "outputs": ["dist/**"]
+    },
+    "typecheck": {
+      "dependsOn": ["^build", "db:generate"]
+    },
+    "lint": {
+      "dependsOn": ["^build", "db:generate"]
+    },
+    "test": {
+      "dependsOn": ["^build", "db:generate"]
+    },
+    "dev": {
+      "dependsOn": ["^build", "db:generate"],
+      "cache": false,
+      "persistent": true
+    }
+  }
+}

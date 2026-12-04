@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Turborepo
+.turbo/
+
+# Build outputs
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Prisma generated client
+packages/db/src/generated/
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Logs & OS
+logs/
+*.log
+.DS_Store
+Thumbs.db
+.taste-skill/
