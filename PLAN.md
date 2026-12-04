@@ -8,11 +8,12 @@
 
 | Layer | Choice | Why |
 |---|---|---|
-| **API Server** | Fastify + TypeScript + `fastify-type-provider-zod` | Fast, strict runtime validation, typed routes, OpenAPI schema generation |
-| **ORM & System of Record** | PostgreSQL 16 + Prisma ORM (`$queryRaw` for `FOR UPDATE SKIP LOCKED`) | ACID durability for documents, versions, parsed text, jobs, leases, values, and reviews |
+| **Monorepo & Build** | **Turborepo** (`turbo.json`) + npm workspaces | Parallelized task graph (`^build`, `dev`, `test`, `typecheck`, `lint`, `db:*`), cached package builds, unified local & CI orchestration |
+| **API Server** | Express 5 + TypeScript + Zod + `multer` | Familiar REST routing, native async error forwarding, strict Zod validation, Express Bull Board |
+| **ORM & System of Record** | PostgreSQL 16 + Prisma ORM v7 (`prisma-client` + `@prisma/adapter-pg` + `$queryRaw` for `FOR UPDATE SKIP LOCKED`) | ACID durability for documents, versions, parsed text, jobs, leases, values, and reviews |
 | **Blob Storage** | MinIO (`@aws-sdk/client-s3`) | Stores immutable raw PDFs off-DB; S3-compatible API makes cloud migration a config swap |
 | **PDF Parsing** | Separate **PDF Parser Worker** polling Postgres (no Redis queue) using `mupdf` (WASM) | Instant uploads; parsing failures become visibly `failed` & retryable; WASM memory cleaned via `.destroy()` |
-| **LLM Queue & Coordination** | BullMQ + Redis 7 + `@bull-board/fastify` | Fast dispatch, automatic lock renewal during long LLM calls, job deduplication, live queue UI |
+| **LLM Queue & Coordination** | BullMQ + Redis 7 + `@bull-board/express` | Fast dispatch, automatic lock renewal during long LLM calls, job deduplication, live queue UI |
 | **Lease Enforcement** | Dedicated Postgres `extraction_leases` table (`id`, `job_id`, `lease_token`, `lease_expires_at`) | Fencing tokens prevent stale writers; expired leases recover automatically after crashes or Redis `FLUSHALL` |
 | **LLM Workers** | Lightweight **Supervisor + On-Demand Ephemeral Child Workers** | Spawns parallel workers dynamically when jobs arrive and exits when idle (no 3–4 pre-warmed idle LLM services) |
 | **LLM Provider** | Local Ollama (`gemma3:4b`) + `zod` + `zod-to-json-schema` | Structured JSON Schema output via Ollama `format` parameter, followed by deterministic verbatim evidence checks |
@@ -25,7 +26,7 @@
 
 ```mermaid
 flowchart TB
-    Client["Review UI (React + Vite + GSAP + Motion + Lenis)"] -->|"HTTP REST + Conditional Polling"| API["Fastify API"]
+    Client["Review UI (React + Vite + GSAP + Motion + Lenis)"] -->|"HTTP REST + Conditional Polling"| API["Express 5 API"]
     API -->|"1. PutObject (raw PDF)"| MinIO[("MinIO Blob Storage")]
     API -->|"2. Tx: Document + Version (status='queued', parse_status='pending')"| PG[("PostgreSQL 16")]
 
@@ -184,7 +185,7 @@ When extracting version `N` (`N > 1`):
 | `POST /documents/:id/versions/:version/retry` | Creates new retry job for a `failed` version (re-runs parse if `parseStatus === 'failed'`, else re-queues LLM job) |
 | `POST /values/:id/review` | Body `{ action: 'approve' \| 'correct', correctedValue?, note?, reviewerName? }` |
 | `GET /documents/:id/progress` | Counts `{ versionNumber, status, total, pending, approved, corrected, carriedOver, gaps }` |
-| `GET /admin/queues` | `@bull-board/fastify` live queue inspector |
+| `GET /admin/queues` | `@bull-board/express` live queue inspector |
 
 ---
 
@@ -207,7 +208,9 @@ When extracting version `N` (`N > 1`):
 
 ---
 
-## 7. Monorepo Structure
+## 7. Monorepo Structure (Turborepo)
+
+> Orchestrated via **Turborepo** (`turbo.json`) over npm workspaces (`apps/*`, `packages/*`). Internal packages compile to `dist/` (`^build` dependency graph) so every app runs seamlessly in both `turbo dev` and production `turbo build` modes.
 
 ```text
 contest-document-verifier/
@@ -219,14 +222,19 @@ contest-document-verifier/
 ├── lease-excerpt-001.pdf
 ├── market-report-excerpt-001.pdf
 ├── PLAN.md
+├── ARCHITECTURE.md
+├── STAGES.md
 ├── README.md
 ├── docker-compose.yml
-├── package.json                  # npm workspaces root
+├── .env.example
+├── package.json                  # npm workspaces root + Turborepo scripts
+├── turbo.json                    # Turborepo pipeline (build, dev, typecheck, test, lint, db:*)
+├── tsconfig.base.json            # Shared strict TypeScript config
 ├── packages/
 │   ├── shared/                   # expected-fields loader, Zod schemas, verbatim verifier, carry-over matcher
-│   └── db/                       # Prisma schema, migrations, client, MinIO S3 helper, seed script (v1 only)
+│   └── db/                       # Prisma v7 schema, migrations, client singleton, MinIO S3 helper, seed script (v1 only)
 └── apps/
-    ├── api/                      # Fastify + TypeScript + Zod + Bull Board
+    ├── api/                      # Express 5 + TypeScript + Zod + Multer + Bull Board + Swagger/OpenAPI
     ├── parser-worker/            # Postgres poll worker + mupdf WASM parser (no Redis queue)
     ├── worker-supervisor/        # Outbox/Lease reconciler + dynamic child LLM worker spawner + Ollama gemma3:4b runner
     └── web/                      # React + Vite + Tailwind v4 + TanStack Query + GSAP + Motion + Lenis
