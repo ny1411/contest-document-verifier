@@ -1,0 +1,166 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum DocumentType {
+  invoice
+  lease
+  market_report
+}
+
+enum ParseStatus {
+  pending
+  parsing
+  parsed
+  failed
+}
+
+enum VersionStatus {
+  queued
+  extracting
+  extracted
+  failed
+}
+
+enum JobStatus {
+  queued
+  extracting
+  completed
+  failed
+}
+
+enum ReviewStatus {
+  pending
+  approved
+  corrected
+  carried_over
+}
+
+enum ReviewAction {
+  approved
+  corrected
+  carried_over
+}
+
+model Document {
+  id                   String            @id
+  type                 DocumentType
+  title                String
+  currentVersionNumber Int               @default(1) @map("current_version_number")
+  createdAt            DateTime          @default(now()) @map("created_at")
+  updatedAt            DateTime          @updatedAt @map("updated_at")
+  versions             DocumentVersion[]
+
+  @@map("documents")
+}
+
+model DocumentVersion {
+  id                  String           @id @default(uuid())
+  documentId          String           @map("document_id")
+  versionNumber       Int              @map("version_number")
+  storageKey          String           @map("storage_key")
+  fileName            String           @map("file_name")
+  fileSizeBytes       Int              @map("file_size_bytes")
+  fileSha256          String           @map("file_sha256")
+  parsedText          String?          @map("parsed_text") @db.Text
+  pageCount           Int?             @map("page_count")
+  parseStatus         ParseStatus      @default(pending) @map("parse_status")
+  parseLeaseOwner     String?          @map("parse_lease_owner")
+  parseLeaseToken     String?          @map("parse_lease_token")
+  parseLeaseExpiresAt DateTime?        @map("parse_lease_expires_at")
+  status              VersionStatus    @default(queued)
+  lastError           String?          @map("last_error") @db.Text
+  createdAt           DateTime         @default(now()) @map("created_at")
+  extractedAt         DateTime?        @map("extracted_at")
+  document            Document         @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  extractionJobs      ExtractionJob[]
+  extractedValues     ExtractedValue[]
+
+  @@unique([documentId, versionNumber])
+  @@index([parseStatus, parseLeaseExpiresAt])
+  @@index([documentId, status])
+  @@map("document_versions")
+}
+
+model ExtractionJob {
+  id             String           @id @default(uuid())
+  versionId      String           @map("version_id")
+  attemptNumber  Int              @map("attempt_number")
+  status         JobStatus        @default(queued)
+  enqueuedAt     DateTime?        @map("enqueued_at")
+  modelName      String           @map("model_name")
+  promptText     String?          @map("prompt_text") @db.Text
+  rawLlmResponse String?          @map("raw_llm_response") @db.Text
+  errorMessage   String?          @map("error_message") @db.Text
+  startedAt      DateTime?        @map("started_at")
+  finishedAt     DateTime?        @map("finished_at")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  version        DocumentVersion  @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  lease          ExtractionLease?
+
+  @@unique([versionId, attemptNumber])
+  @@index([status, createdAt])
+  @@map("extraction_jobs")
+}
+
+model ExtractionLease {
+  id             String        @id @default(uuid())
+  jobId          String        @unique @map("job_id")
+  leaseOwner     String        @map("lease_owner")
+  leaseToken     String        @map("lease_token")
+  leaseExpiresAt DateTime      @map("lease_expires_at")
+  heartbeatAt    DateTime      @map("heartbeat_at")
+  job            ExtractionJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([leaseExpiresAt])
+  @@map("extraction_leases")
+}
+
+model ExtractedValue {
+  id                     String           @id @default(uuid())
+  versionId              String           @map("version_id")
+  fieldName              String           @map("field_name")
+  fieldType              String           @map("field_type")
+  value                  String?          @db.Text
+  evidence               String?          @db.Text
+  evidenceHash           String?          @map("evidence_hash")
+  evidenceStart          Int?             @map("evidence_start")
+  evidenceEnd            Int?             @map("evidence_end")
+  isGap                  Boolean          @default(false) @map("is_gap")
+  gapReason              String?          @map("gap_reason") @db.Text
+  reviewStatus           ReviewStatus     @default(pending) @map("review_status")
+  carryOverSourceValueId String?          @map("carry_over_source_value_id")
+  isChangedFromPrev      Boolean          @default(false) @map("is_changed_from_prev")
+  createdAt              DateTime         @default(now()) @map("created_at")
+  updatedAt              DateTime         @updatedAt @map("updated_at")
+  version                DocumentVersion  @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  carryOverSourceValue   ExtractedValue?  @relation("CarryOverSource", fields: [carryOverSourceValueId], references: [id], onDelete: SetNull)
+  derivedValues          ExtractedValue[] @relation("CarryOverSource")
+  reviews                ValueReview[]
+
+  @@unique([versionId, fieldName])
+  @@index([versionId, reviewStatus])
+  @@map("extracted_values")
+}
+
+model ValueReview {
+  id                  String         @id @default(uuid())
+  extractedValueId    String         @map("extracted_value_id")
+  action              ReviewAction
+  correctedValue      String?        @map("corrected_value") @db.Text
+  note                String?        @db.Text
+  reviewerName        String         @default("reviewer") @map("reviewer_name")
+  carriedFromReviewId String?        @map("carried_from_review_id")
+  createdAt           DateTime       @default(now()) @map("created_at")
+  extractedValue      ExtractedValue @relation(fields: [extractedValueId], references: [id], onDelete: Cascade)
+  carriedFromReview   ValueReview?   @relation("CarriedReviewChain", fields: [carriedFromReviewId], references: [id], onDelete: SetNull)
+  carriedToReviews    ValueReview[]  @relation("CarriedReviewChain")
+
+  @@index([extractedValueId, createdAt])
+  @@map("value_reviews")
+}
